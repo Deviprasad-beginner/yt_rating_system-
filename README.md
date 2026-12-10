@@ -7,7 +7,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-4.0%2B-brightgreen.svg)](https://lightgbm.readthedocs.io/)
 [![SentenceTransformers](https://img.shields.io/badge/Transformers-all--MiniLM--L6--v2-orange.svg)](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
-[![React](https://img.shields.io/badge/React-18-61DAFB.svg)](https://react.dev/)
+[![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-red.svg)](https://developer.chrome.com/docs/extensions/mv3/)
 
 <p align="center">
@@ -24,6 +24,7 @@ Modern content discovery algorithms optimize strictly for **viewer retention, cl
 
 **Transcript Rating Engine** bypasses metadata heuristics entirely. By extracting and parsing raw spoken transcript streams, the platform projects long-form speech into a dense semantic space ($\mathbb{R}^{384}$) and scores content across four objective quality axes using a calibrated **Gradient-Boosted Decision Tree (LightGBM)** pipeline served via **FastAPI**.
 
+```text
 [User Search Query]
 │
 ▼
@@ -37,9 +38,9 @@ Modern content discovery algorithms optimize strictly for **viewer retention, cl
 ▼
 [Calibrated Metrics Display] ◄──(JSON)─── [FastAPI ML Microservice]
 (1.0 - 10.0 Quality Cards)                 • all-MiniLM-L6-v2 Dense Vectors
-• Multi-Target LightGBM Regressors
-• Min-Max Dispersion Calibration
-
+                                           • Multi-Target LightGBM Regressors
+                                           • Min-Max Dispersion Calibration
+```
 
 ---
 
@@ -51,7 +52,7 @@ Every video transcript is tokenized, vectorized, and evaluated across four indep
 | :--- | :--- | :--- | :--- |
 | **Authenticity** | `domain_authenticity_score` | First-principles vocabulary, domain-specific taxonomy, technical precision | Generic jargon, speculative buzzwords, conversational generalities |
 | **Depth** | `conceptual_depth_score` | Hierarchical explanations, architectural mechanics, step-by-step causality | Surface-level summaries, cursory introductions, broad analogies |
-| **Actionability**| `practical_actionability_score`| Concrete implementation, code examples, measurable execution steps | Abstract philosophy, non-reproducible advice, high-level commentary |
+| **Actionability** | `practical_actionability_score` | Concrete implementation, code examples, measurable execution steps | Abstract philosophy, non-reproducible advice, high-level commentary |
 | **Density** | `content_density_score` | Information-rich transcripts with high signal-to-noise token ratios | Extended channel intros, sponsor pivots, algorithmic filler loops |
 
 ---
@@ -59,16 +60,19 @@ Every video transcript is tokenized, vectorized, and evaluated across four indep
 ## 🧠 Machine Learning & Inference Pipeline
 
 ### 1. Dense Semantic Projection
+
 * **Model:** `sentence-transformers/all-MiniLM-L6-v2`
 * Transcripts are parsed into semantic chunks and projected into a continuous **384-dimensional vector space** ($\mathbb{R}^{384}$) with L2 normalization.
 * Captures high-order conceptual nuances that TF-IDF and bag-of-words architectures miss.
 
 ### 2. Multi-Target Gradient Boosting
+
 * Predictions are executed against four specialized **LightGBM Regressors**, trained on a curated corpus of dense semantic vectors.
 * LightGBM delivers sub-15ms inference latency per chunk, outperforming full LLM prompts by over $20\times$ in cost and throughput.
 
 ### 3. Empirical Min-Max Calibration
-Standard tree-based regression targets trained on human-annotated distributions suffer from **central tendency compression**, causing raw outputs to cluster around intermediate values (e.g., $2.5 - 5.5$). 
+
+Standard tree-based regression targets trained on human-annotated distributions suffer from **central tendency compression**, causing raw outputs to cluster around intermediate values (e.g., $2.5 - 5.5$).
 
 To make metrics intuitive without skewing underlying ranking orders ($R^2$ variance explained), an empirical calibration layer stretches raw predictions onto a dynamic scale of $[1.0, 10.0]$:
 
@@ -79,16 +83,20 @@ $$\hat{y}_{\text{calibrated}} = \operatorname{clip}\left(1.0 + 9.0 \times \frac{
 ## ⚡ System Architecture
 
 ### 1. Edge-Assisted Client Ingestion (Chrome Extension)
+
 Scraping video transcripts at scale using centralized servers routinely triggers **IP bans, CAPTCHAs, and 0-byte transcript responses** from anti-bot firewalls (WAF).
+
 * **Decentralized Fetching:** The Manifest V3 extension runs natively inside the user's browser context, inheriting clean residential IPs and authenticated headers.
 * **Internal API Spoofing:** Communicates directly with the `youtubei/v1/player` endpoint using an Android client signature to reliably pull `.json3` timed-text streams.
 * **High Throughput:** Fetches and unpacks 15+ concurrent transcript payloads in under 2 seconds without centralized proxy costs.
 
 ### 2. Microservice Layer (FastAPI)
+
 * Fully decoupled REST microservice with persistent model caching in memory.
 * Asynchronous endpoints with Pydantic payload validation and CORS cross-origin configuration.
 
-### 3. Client Frontend (React + TypeScript + Vite)
+### 3. Client Frontend (React + Vite)
+
 * Glassmorphic, dark-mode design optimized for high-density information display.
 * Direct bridge communication via `window.postMessage` to trigger background extension extraction seamlessly.
 
@@ -122,39 +130,47 @@ CALIBRATED INFERENCE BENCHMARK
    • Content Density:         3.51 / 10.0   [████░░░░░░]
 ```
 
+---
+
 ## 🛠 Project Structure
+
 ```plaintext
-transcript-rating-engine/
-├── backend/
-│   ├── models/                    # Serialized LightGBM .pkl models
-│   ├── main.py                    # FastAPI server & inference pipeline
-│   └── requirements.txt           # Python dependency specifications
+yt_rating_system-/
+├── models/                        # Serialized LightGBM .pkl models
 ├── extension_extractor/
 │   ├── manifest.json              # Chrome MV3 manifest configuration
 │   ├── content.js                 # Content script & DOM interaction
 │   ├── background.js              # Background service worker & network proxy
 │   ├── popup.html                 # Extension inspection popup
+│   ├── popup.css                  # Extension popup styles
 │   └── popup.js                   # Client communication handler
 ├── webapp/
 │   ├── src/                       # React components & glassmorphic UI
 │   ├── index.html
 │   ├── package.json
-│   └── vite.config.ts
+│   └── vite.config.js
+├── processes_stepbystep/          # EDA, LLM judge & model training notebooks
+├── main.py                        # FastAPI server & inference pipeline
+├── requirements.txt               # Python dependency specifications
 └── README.md
 ```
+
+---
 
 ## 🚀 Installation & Local Deployment
 
 ### Prerequisites
+
 * Python 3.10+
 * Node.js 18+ and npm
 * Google Chrome (or Chromium-based browser)
 
 ### 1. Launch the ML Scoring Engine
+
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/transcript-rating-engine.git
-cd transcript-rating-engine/backend
+git clone https://github.com/Deviprasad-beginner/yt_rating_system-.git
+cd yt_rating_system-
 
 # Create virtual environment
 python -m venv venv
@@ -164,26 +180,32 @@ source venv/bin/activate  # On Windows: .\venv\Scripts\activate
 pip install -r requirements.txt
 uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
+
 API docs will be live at `http://127.0.0.1:8000/docs`.
 
 ### 2. Load the Extension Bridge
+
 1. Open Google Chrome and navigate to `chrome://extensions/`.
 2. Toggle on **Developer mode** in the top-right corner.
 3. Click **Load unpacked** and select the `extension_extractor/` directory.
 
 ### 3. Run the Web Application
+
 ```bash
-cd ../webapp
+cd webapp
 npm install
 npm run dev
 ```
+
 Access the search interface at `http://localhost:5173`.
 
+---
+
 ## 🔮 Roadmap
+
 - [x] Dense semantic embedding extraction using `all-MiniLM-L6-v2`
 - [x] Multi-target LightGBM regressors with empirical calibration
 - [x] Edge-assisted YouTube transcript retrieval via Manifest V3 extension
 - [x] Real-time glassmorphic React frontend
 - [ ] Sliding-window chunk aggregation for multi-hour video streams
-- [ ] Cross-encoder re-ranking layer for hybrid semantic search#   y t _ r a t i n g _ s y s t e m -  
- 
+- [ ] Cross-encoder re-ranking layer for hybrid semantic search

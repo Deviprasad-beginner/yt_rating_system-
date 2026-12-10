@@ -1,0 +1,310 @@
+// background.js - Service Worker
+// Client-side YouTube transcript extractor using youtubei/v1/player inside a youtube.com tab context.
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === "SEARCH_AND_SCRAPE") {
+    handleSearchAndScrape(request.query)
+      .then((results) => sendResponse({ status: "success", data: results }))
+      .catch((err) => sendResponse({ status: "error", message: err.message }));
+    return true;
+  }
+
+  if (request.action === "EXTRACT_SINGLE_TRANSCRIPT") {
+    handleSingleVideoExtract(request.videoId, request.tabId)
+      .then((transcript) => sendResponse({ status: "success", text: transcript }))
+      .catch((err) => sendResponse({ status: "error", message: err.message }));
+    return true;
+  }
+});
+
+function decodeHtmlEntities(str) {
+  if (!str) return "";
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/\\u0026/g, "&");
+}
+
+function waitForTabComplete(tabId, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      clearTimeout(timer);
+      resolve();
+    };
+
+    const onUpdated = (updatedId, changeInfo) => {
+      if (updatedId === tabId && changeInfo.status === "complete") {
+        finish();
+      }
+    };
+
+    const timer = setTimeout(finish, timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime.lastError || (tab && tab.status === "complete")) {
+        finish();
+      }
+    });
+  });
+}
+
+async function fetchVideoMetadata(videoId) {
+  const watchRes = await fetch(`https://www.youtube.com/watch?v=${videoId}`);
+  const watchHtml = await watchRes.text();
+
+  // Skip YouTube Shorts, ultra-short clips (< 90s), and unlisted videos (most YouTube ads are unlisted)
+  if (
+    watchHtml.includes(`/shorts/${videoId}`) ||
+    watchHtml.includes('"isUnlisted":true')
+  ) {
+    return null;
+  }
+  const lenMatch = watchHtml.match(/"lengthSeconds":"(\d+)"/);
+  if (lenMatch && Number(lenMatch[1]) > 0 && Number(lenMatch[1]) < 90) {
+    return null;
+  }
+
+  const titleMatch = watchHtml.match(/<title>(.*?) - YouTube<\/title>/);
+  const title = titleMatch ? decodeHtmlEntities(titleMatch[1]) : `Video ${videoId}`;
+
+  const channelMatch = watchHtml.match(/"ownerChannelName":"([^"]+)"/);
+  const channel = channelMatch ? decodeHtmlEntities(channelMatch[1]) : "Unknown Channel";
+
+  const apiMatch = watchHtml.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
+  const apiKey = apiMatch ? apiMatch[1] : null;
+  if (!apiKey) return null;
+
+  return { id: videoId, title, channel, apiKey };
+}
+
+function extractOrganicSearchVideoIds(searchHtml, limit = 15) {
+  const ids = [];
+  const seen = new Set();
+
+  // Extract ytInitialData JSON so we only pick organic videoRenderer results (skipping ads & Shorts)
+  const dataMatch = searchHtml.match(/var ytInitialData = (\{.*?\});<\/script>/);
+  if (dataMatch) {
+    try {
+      const ytData = JSON.parse(dataMatch[1]);
+      const sections =
+        ytData?.contents?.twoColumnSearchResultsRenderer?.primaryContents
+          ?.sectionListRenderer?.contents || [];
+
+      for (const section of sections) {
+        const items = section?.itemSectionRenderer?.contents || [];
+        for (const item of items) {
+          // Only take true organic videoRenderer entries; ignore adSlotRenderer, reelShelfRenderer, etc.
+          const vr = item?.videoRenderer;
+          if (!vr?.videoId) continue;
+          const url =
+            vr.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url ||
+            "";
+          if (!url.startsWith("/shorts/") && !seen.has(vr.videoId)) {
+            seen.add(vr.videoId);
+            ids.push(vr.videoId);
+            if (ids.length >= limit) break;
+          }
+        }
+        if (ids.length >= limit) break;
+      }
+    } catch {
+      // Fallback below if YouTube changes ytInitialData wrapper
+    }
+  }
+
+  if (ids.length === 0) {
+    const videoIdMatches = [
+      ...searchHtml.matchAll(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"/g),
+    ];
+    for (const m of videoIdMatches) {
+      if (!seen.has(m[1])) {
+        seen.add(m[1]);
+        ids.push(m[1]);
+        if (ids.length >= limit) break;
+      }
+    }
+  }
+
+  return ids;
+}
+
+async function extractTranscriptsInTab(tabId, candidates) {
+  const results = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: async (videosData) => {
+      const promises = videosData.map(async (meta) => {
+        try {
+          const payload = {
+            context: {
+              client: { clientName: "ANDROID", clientVersion: "20.10.38" },
+            },
+            videoId: meta.id,
+          };
+
+          const res = await fetch(
+            `https://www.youtube.com/youtubei/v1/player?key=${meta.apiKey}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload),
+            }
+          );
+          if (!res.ok) return null;
+
+          const data = await res.json();
+          const captions =
+            data.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+          if (!Array.isArray(captions) || captions.length === 0) return null;
+
+          const engTrack =
+            captions.find((c) => c.languageCode === "en") ||
+            captions.find((c) => c.languageCode?.startsWith("en")) ||
+            captions.find((c) => {
+              const label =
+                c.name?.simpleText ||
+                c.name?.runs?.map((r) => r.text).join("") ||
+                "";
+              return label.toLowerCase().includes("english");
+            });
+
+          if (!engTrack?.baseUrl) return null;
+
+          const subUrl =
+            engTrack.baseUrl.replace(/&fmt=[^&]+/g, "") + "&fmt=json3";
+          const subRes = await fetch(subUrl);
+          if (!subRes.ok) return null;
+
+          const subText = await subRes.text();
+          if (!subText || subText.length < 10) return null;
+
+          const subData = JSON.parse(subText);
+          let transcript = "";
+          if (Array.isArray(subData.events)) {
+            transcript = subData.events
+              .map((e) => (e.segs ? e.segs.map((s) => s.utf8).join("") : ""))
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+          }
+
+          if (transcript.length < 50) return null;
+          return {
+            id: meta.id,
+            title: meta.title,
+            channel: meta.channel,
+            transcript,
+          };
+        } catch {
+          return null;
+        }
+      });
+
+      return await Promise.all(promises);
+    },
+    args: [candidates],
+  });
+
+  return (results?.[0]?.result || []).filter((item) => item !== null);
+}
+
+async function handleSingleVideoExtract(videoId, preferredTabId) {
+  if (!videoId) {
+    throw new Error("Missing YouTube video ID.");
+  }
+  const meta = await fetchVideoMetadata(videoId);
+  if (!meta) {
+    throw new Error("Could not extract YouTube player metadata for this video.");
+  }
+
+  let targetTabId = preferredTabId;
+  let createdTab = false;
+  if (!targetTabId) {
+    const tab = await chrome.tabs.create({
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      active: false,
+    });
+    targetTabId = tab.id;
+    createdTab = true;
+    await waitForTabComplete(targetTabId);
+  }
+
+  try {
+    const extracted = await extractTranscriptsInTab(targetTabId, [meta]);
+    if (extracted.length === 0) {
+      throw new Error("No English transcript available for this video.");
+    }
+    return extracted[0].transcript;
+  } finally {
+    if (createdTab && targetTabId) {
+      chrome.tabs.remove(targetTabId).catch(() => {});
+    }
+  }
+}
+
+async function handleSearchAndScrape(query) {
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+    query
+  )}`;
+  const searchRes = await fetch(searchUrl);
+  const searchHtml = await searchRes.text();
+
+  const uniqueIds = extractOrganicSearchVideoIds(searchHtml, 15);
+
+  if (uniqueIds.length === 0) {
+    if (searchHtml.includes("consent.youtube.com")) {
+      throw new Error(
+        "YouTube blocked with Cookie Consent. Open YouTube in a tab and accept cookies first."
+      );
+    }
+    throw new Error("Could not find any video IDs on the search page.");
+  }
+
+  const metadataResults = await Promise.all(
+    uniqueIds.map((id) => fetchVideoMetadata(id).catch(() => null))
+  );
+  const candidates = metadataResults.filter((r) => r !== null);
+
+  if (candidates.length === 0) {
+    throw new Error(
+      `Scanned ${uniqueIds.length} videos, none were accessible.`
+    );
+  }
+
+  let ytTab = null;
+  let createdTab = false;
+  try {
+    const tabs = await chrome.tabs.query({ url: "*://*.youtube.com/*" });
+    if (tabs.length > 0) {
+      ytTab = tabs[0];
+    } else {
+      ytTab = await chrome.tabs.create({
+        url: "https://www.youtube.com/",
+        active: false,
+      });
+      createdTab = true;
+      await waitForTabComplete(ytTab.id);
+    }
+
+    const extracted = await extractTranscriptsInTab(ytTab.id, candidates);
+    if (extracted.length === 0) {
+      throw new Error(
+        `Execution fetched 0 transcripts successfully out of ${candidates.length} attempts.`
+      );
+    }
+
+    return extracted;
+  } finally {
+    if (createdTab && ytTab) {
+      chrome.tabs.remove(ytTab.id).catch(() => {});
+    }
+  }
+}

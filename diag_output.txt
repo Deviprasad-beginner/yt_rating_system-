@@ -1,0 +1,10 @@
+=== SEARCH ===
+IDs: ["ZftI2fEz0Fw","1v3_AQ26jZ0","JxgmHe2NyeY","ukzFI9rgwfU","9vM4p9NN0Ts"]
+
+=== VIDEO ZftI2fEz0Fw ===
+English track found, lang=en-IN
+CAPTION URL: https://www.youtube.com/api/timedtext?v=ZftI2fEz0Fw&ei=FIWZaq2NCYK09fwPraHDkAs&caps=asr&opi=112496729&exp=xpe&xoaf=5&xowf=1&xowatf=1&hl=en&ip=0.0.0.0&ipbits=0&expire=1788471172&sparams=ip,ipbits,expire,v,ei,caps,opi,exp,xoaf&signature=8CD6E5788DBA09A6ACB371EDC51C83FA601757FA.D94A4917D1C10DA166F5A52E542B0713D48B465D&key=yt8&lang=en-IN&fmt=json3
+STATUS: 200
+HEADERS: {"date":"Thu, 03 Sep 2026 14:32:53 GMT","pragma":"no-cache","expires":"Fri, 01 Jan 1990 00:00:00 GMT","cache-control":"no-cache, must-revalidate","x-content-type-options":"nosniff","content-type":"text/html; charset=UTF-8","server":"video-timedtext","content-length":"0","x-xss-protection":"0","x-fra
+BODY LENGTH: 0
+BODY PREVIEW: 

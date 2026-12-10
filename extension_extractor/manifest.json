@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Youtube Search Engine Bridge (Nocturne)",
+  "version": "1.3",
+  "description": "Background worker that securely extracts YouTube transcripts for the Nocturne Web App without triggering IP bans.",
+  "permissions": [
+    "activeTab",
+    "cookies",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "*://*.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*",
+        "http://localhost:4173/*",
+        "http://127.0.0.1:4173/*"
+      ],
+      "js": [
+        "content.js"
+      ]
+    }
+  ]
+}

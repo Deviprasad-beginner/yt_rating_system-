@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="card">
+    <h2>Youtube rating system </h2>
+    <button id="scoreBtn">Analyze Video</button>
+    
+    <div id="status" class="status-msg"></div>
+
+    <div id="results" class="results-container" style="display: none;">
+      <div class="metric">
+        <span class="label">Domain Authenticity</span>
+        <span id="authenticityVal" class="value">-</span>
+      </div>
+      <div class="metric">
+        <span class="label">Conceptual Depth</span>
+        <span id="depthVal" class="value">-</span>
+      </div>
+      <div class="metric">
+        <span class="label">Practical Actionability</span>
+        <span id="actionabilityVal" class="value">-</span>
+      </div>
+      <div class="metric">
+        <span class="label">Content Density</span>
+        <span id="densityVal" class="value">-</span>
+      </div>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
