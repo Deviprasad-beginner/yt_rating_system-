@@ -41,7 +41,10 @@ export function pingExtension(timeoutMs = 700) {
   });
 }
 
-export function fetchTranscriptsFromExtension(query) {
+export function fetchTranscriptsFromExtension(
+  query,
+  { excludeIds = [], limit = 12 } = {}
+) {
   return new Promise((resolve, reject) => {
     const messageId = "req_" + Math.random().toString(36).slice(2, 11);
 
@@ -79,9 +82,95 @@ export function fetchTranscriptsFromExtension(query) {
         source: "WEB_APP",
         action: "SEARCH_AND_SCRAPE",
         query,
+        excludeIds,
+        limit,
         messageId,
       },
       "*"
     );
   });
+}
+
+function dispatchSseFrame(rawFrame, handlers) {
+  const lines = rawFrame.split(/\r?\n/);
+  let eventName = "message";
+  const dataLines = [];
+
+  for (const line of lines) {
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith("data:")) {
+      dataLines.push(line.slice(5).trimStart());
+    }
+  }
+
+  if (dataLines.length === 0) return;
+  let parsed;
+  try {
+    parsed = JSON.parse(dataLines.join("\n"));
+  } catch {
+    return;
+  }
+
+  switch (eventName) {
+    case "session":
+      handlers.onSession?.(parsed);
+      break;
+    case "status":
+      handlers.onStatus?.(parsed);
+      break;
+    case "video":
+      handlers.onVideo?.(parsed);
+      break;
+    case "curated_picks":
+      handlers.onCuratedPicks?.(parsed);
+      break;
+    case "done":
+      handlers.onDone?.(parsed);
+      break;
+    case "error":
+      handlers.onError?.(new Error(parsed?.message || "Stream error occurred."));
+      break;
+    default:
+      break;
+  }
+}
+
+export async function streamSearchEvaluate(payload, handlers = {}, signal) {
+  const response = await fetch(`${API_BASE}/api/search/evaluate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Python API returned status ${response.status}`);
+  }
+  if (!response.body) {
+    throw new Error("Streaming response is not supported by this browser.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const frames = buffer.split(/\r?\n\r?\n/);
+    buffer = frames.pop() ?? "";
+    for (const frame of frames) {
+      if (frame.trim()) {
+        dispatchSseFrame(frame, handlers);
+      }
+    }
+  }
+
+  if (buffer.trim()) {
+    dispatchSseFrame(buffer, handlers);
+  }
 }

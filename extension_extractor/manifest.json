@@ -1,14 +1,26 @@
 {
   "manifest_version": 3,
   "name": "Youtube Search Engine Bridge (Nocturne)",
-  "version": "1.3",
+  "version": "1.4",
   "description": "Background worker that securely extracts YouTube transcripts for the Nocturne Web App without triggering IP bans.",
   "permissions": [
     "activeTab",
-    "cookies",
     "scripting",
     "tabs"
   ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
   "host_permissions": [
     "*://*.youtube.com/*"
   ],

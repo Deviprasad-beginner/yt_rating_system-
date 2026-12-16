@@ -3,7 +3,7 @@
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "SEARCH_AND_SCRAPE") {
-    handleSearchAndScrape(request.query)
+    handleSearchAndScrape(request.query, request.excludeIds || [], request.limit || 12)
       .then((results) => sendResponse({ status: "success", data: results }))
       .catch((err) => sendResponse({ status: "error", message: err.message }));
     return true;
@@ -69,7 +69,8 @@ async function fetchVideoMetadata(videoId) {
     return null;
   }
   const lenMatch = watchHtml.match(/"lengthSeconds":"(\d+)"/);
-  if (lenMatch && Number(lenMatch[1]) > 0 && Number(lenMatch[1]) < 90) {
+  const durationSec = lenMatch ? Number(lenMatch[1]) : 0;
+  if (durationSec > 0 && durationSec < 90) {
     return null;
   }
 
@@ -83,15 +84,44 @@ async function fetchVideoMetadata(videoId) {
   const apiKey = apiMatch ? apiMatch[1] : null;
   if (!apiKey) return null;
 
-  return { id: videoId, title, channel, apiKey };
+  return {
+    id: videoId,
+    title,
+    channel,
+    durationSec,
+    thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+    apiKey,
+  };
 }
 
-function extractOrganicSearchVideoIds(searchHtml, limit = 15) {
+function isSponsoredVideoRenderer(vr) {
+  if (!vr || !vr.videoId) return true;
+  const url =
+    vr.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url || "";
+  if (
+    url.startsWith("/shorts/") ||
+    url.includes("googleadservices") ||
+    url.includes("/aclk")
+  ) {
+    return true;
+  }
+  const badgeText = JSON.stringify(vr.badges || []).toLowerCase();
+  if (badgeText.includes("sponsored") || badgeText.includes("style_type_ad")) {
+    return true;
+  }
+  const ownerBadgeText = JSON.stringify(vr.ownerBadges || []).toLowerCase();
+  if (ownerBadgeText.includes("sponsored")) {
+    return true;
+  }
+  return false;
+}
+
+function extractOrganicSearchVideoIds(searchHtml, limit = 15, excludeSet = new Set()) {
   const ids = [];
   const seen = new Set();
 
   // Extract ytInitialData JSON so we only pick organic videoRenderer results (skipping ads & Shorts)
-  const dataMatch = searchHtml.match(/var ytInitialData = (\{.*?\});<\/script>/);
+  const dataMatch = searchHtml.match(/(?:var\s+)?ytInitialData\s*=\s*(\{.*?\});<\/script>/);
   if (dataMatch) {
     try {
       const ytData = JSON.parse(dataMatch[1]);
@@ -102,13 +132,13 @@ function extractOrganicSearchVideoIds(searchHtml, limit = 15) {
       for (const section of sections) {
         const items = section?.itemSectionRenderer?.contents || [];
         for (const item of items) {
-          // Only take true organic videoRenderer entries; ignore adSlotRenderer, reelShelfRenderer, etc.
+          // Skip adSlotRenderer, promotedSparklesWebRenderer, searchPyvRenderer, reelShelfRenderer, etc.
+          if (item?.adSlotRenderer || item?.promotedSparklesWebRenderer || item?.searchPyvRenderer) {
+            continue;
+          }
           const vr = item?.videoRenderer;
-          if (!vr?.videoId) continue;
-          const url =
-            vr.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url ||
-            "";
-          if (!url.startsWith("/shorts/") && !seen.has(vr.videoId)) {
+          if (isSponsoredVideoRenderer(vr)) continue;
+          if (!seen.has(vr.videoId) && !excludeSet.has(vr.videoId)) {
             seen.add(vr.videoId);
             ids.push(vr.videoId);
             if (ids.length >= limit) break;
@@ -126,7 +156,15 @@ function extractOrganicSearchVideoIds(searchHtml, limit = 15) {
       ...searchHtml.matchAll(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"/g),
     ];
     for (const m of videoIdMatches) {
-      if (!seen.has(m[1])) {
+      const prefix = searchHtml.slice(Math.max(0, m.index - 250), m.index);
+      if (
+        prefix.includes("adSlotRenderer") ||
+        prefix.includes("promotedSparkles") ||
+        prefix.includes("searchPyvRenderer")
+      ) {
+        continue;
+      }
+      if (!seen.has(m[1]) && !excludeSet.has(m[1])) {
         seen.add(m[1]);
         ids.push(m[1]);
         if (ids.length >= limit) break;
@@ -188,12 +226,22 @@ async function extractTranscriptsInTab(tabId, candidates) {
 
           const subData = JSON.parse(subText);
           let transcript = "";
+          const segments = [];
           if (Array.isArray(subData.events)) {
-            transcript = subData.events
-              .map((e) => (e.segs ? e.segs.map((s) => s.utf8).join("") : ""))
-              .join(" ")
-              .replace(/\s+/g, " ")
-              .trim();
+            for (const e of subData.events) {
+              if (!e.segs) continue;
+              const segText = e.segs
+                .map((s) => s.utf8)
+                .join("")
+                .replace(/\s+/g, " ")
+                .trim();
+              if (!segText) continue;
+              segments.push({
+                start_sec: Math.max(0, Math.floor((e.tStartMs || 0) / 1000)),
+                text: segText,
+              });
+            }
+            transcript = segments.map((s) => s.text).join(" ").trim();
           }
 
           if (transcript.length < 50) return null;
@@ -201,7 +249,10 @@ async function extractTranscriptsInTab(tabId, candidates) {
             id: meta.id,
             title: meta.title,
             channel: meta.channel,
+            duration_sec: meta.durationSec || 0,
+            thumbnail_url: meta.thumbnailUrl,
             transcript,
+            segments,
           };
         } catch {
           return null;
@@ -250,32 +301,62 @@ async function handleSingleVideoExtract(videoId, preferredTabId) {
   }
 }
 
-async function handleSearchAndScrape(query) {
-  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-    query
-  )}`;
-  const searchRes = await fetch(searchUrl);
-  const searchHtml = await searchRes.text();
+async function handleSearchAndScrape(query, excludeIds = [], limit = 12) {
+  const excludeSet = new Set(Array.isArray(excludeIds) ? excludeIds : []);
+  const encodedQuery = encodeURIComponent(query);
+  const searchPasses = [`https://www.youtube.com/results?search_query=${encodedQuery}`];
+  if (excludeSet.size > 0) {
+    // Additional discovery passes on iterative searches to surface deeper unseen videos.
+    searchPasses.push(
+      `https://www.youtube.com/results?search_query=${encodedQuery}&sp=EgIYAw%253D%253D`,
+      `https://www.youtube.com/results?search_query=${encodedQuery}&sp=CAM%253D`
+    );
+  }
 
-  const uniqueIds = extractOrganicSearchVideoIds(searchHtml, 15);
+  const collectedIds = [];
+  let sawConsentBlock = false;
 
-  if (uniqueIds.length === 0) {
+  for (const searchUrl of searchPasses) {
+    const searchRes = await fetch(searchUrl);
+    const searchHtml = await searchRes.text();
     if (searchHtml.includes("consent.youtube.com")) {
+      sawConsentBlock = true;
+    }
+    const foundIds = extractOrganicSearchVideoIds(
+      searchHtml,
+      limit - collectedIds.length,
+      excludeSet
+    );
+    for (const id of foundIds) {
+      if (!excludeSet.has(id)) {
+        excludeSet.add(id);
+        collectedIds.push(id);
+      }
+    }
+    if (collectedIds.length >= limit) break;
+  }
+
+  if (collectedIds.length === 0) {
+    if (sawConsentBlock) {
       throw new Error(
         "YouTube blocked with Cookie Consent. Open YouTube in a tab and accept cookies first."
       );
+    }
+    if (excludeIds.length > 0) {
+      return [];
     }
     throw new Error("Could not find any video IDs on the search page.");
   }
 
   const metadataResults = await Promise.all(
-    uniqueIds.map((id) => fetchVideoMetadata(id).catch(() => null))
+    collectedIds.map((id) => fetchVideoMetadata(id).catch(() => null))
   );
   const candidates = metadataResults.filter((r) => r !== null);
 
   if (candidates.length === 0) {
+    if (excludeIds.length > 0) return [];
     throw new Error(
-      `Scanned ${uniqueIds.length} videos, none were accessible.`
+      `Scanned ${collectedIds.length} videos, none were accessible.`
     );
   }
 
@@ -296,6 +377,7 @@ async function handleSearchAndScrape(query) {
 
     const extracted = await extractTranscriptsInTab(ytTab.id, candidates);
     if (extracted.length === 0) {
+      if (excludeIds.length > 0) return [];
       throw new Error(
         `Execution fetched 0 transcripts successfully out of ${candidates.length} attempts.`
       );

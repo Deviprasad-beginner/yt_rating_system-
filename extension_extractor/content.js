@@ -20,7 +20,12 @@ window.addEventListener("message", (event) => {
 
   if (event.data.action === "SEARCH_AND_SCRAPE") {
     chrome.runtime.sendMessage(
-      { action: "SEARCH_AND_SCRAPE", query: event.data.query },
+      {
+        action: "SEARCH_AND_SCRAPE",
+        query: event.data.query,
+        excludeIds: Array.isArray(event.data.excludeIds) ? event.data.excludeIds : [],
+        limit: typeof event.data.limit === "number" ? event.data.limit : 12,
+      },
       (response) => {
         if (chrome.runtime.lastError) {
           window.postMessage(

@@ -99,22 +99,14 @@ export default function LoginPage({ extensionStatus, onRecheckExtension }) {
 
         <button
           type="button"
-          className="btn-primary"
-          style={{ width: "100%", marginBottom: "1rem" }}
+          className="btn-primary btn-google"
           onClick={handleGoogleSignIn}
           disabled={isSubmitting}
         >
           {isSubmitting ? "Signing in..." : "Continue with Google"}
         </button>
 
-        <div
-          style={{
-            textAlign: "center",
-            fontSize: "0.78rem",
-            color: "var(--text-muted)",
-            marginBottom: "1rem",
-          }}
-        >
+        <div className="auth-divider">
           or use email &amp; password
         </div>
 
@@ -221,8 +213,9 @@ export default function LoginPage({ extensionStatus, onRecheckExtension }) {
           </div>
 
           <p className="extension-desc">
-            Required to extract live YouTube transcripts directly from your
-            browser without triggering rate limits.
+            Recommended to extract live YouTube transcripts directly from your
+            browser without rate limits (server fallback runs automatically if
+            not installed).
           </p>
 
           <div className="extension-actions">
