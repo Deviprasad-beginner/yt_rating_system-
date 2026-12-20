@@ -116,9 +116,32 @@ function isSponsoredVideoRenderer(vr) {
   return false;
 }
 
+/**
+ * Keep YouTube's top 3 organic picks and spread remaining slots evenly across
+ * the deeper pool so hidden gems compete alongside mainstream results.
+ */
+function stratifiedSampleIds(pool, limit) {
+  if (pool.length <= limit) return pool;
+  const topKeep = Math.min(3, limit);
+  const picked = pool.slice(0, topKeep);
+  const rest = pool.slice(topKeep);
+  const remaining = limit - topKeep;
+  if (remaining <= 0 || rest.length === 0) return picked;
+
+  if (rest.length <= remaining) {
+    return picked.concat(rest);
+  }
+  for (let i = 0; i < remaining; i++) {
+    const idx = Math.floor((i * (rest.length - 1)) / Math.max(1, remaining - 1));
+    picked.push(rest[idx]);
+  }
+  return picked;
+}
+
 function extractOrganicSearchVideoIds(searchHtml, limit = 15, excludeSet = new Set()) {
-  const ids = [];
+  const pool = [];
   const seen = new Set();
+  const maxPool = Math.max(limit * 3, 35);
 
   // Extract ytInitialData JSON so we only pick organic videoRenderer results (skipping ads & Shorts)
   const dataMatch = searchHtml.match(/(?:var\s+)?ytInitialData\s*=\s*(\{.*?\});<\/script>/);
@@ -140,18 +163,18 @@ function extractOrganicSearchVideoIds(searchHtml, limit = 15, excludeSet = new S
           if (isSponsoredVideoRenderer(vr)) continue;
           if (!seen.has(vr.videoId) && !excludeSet.has(vr.videoId)) {
             seen.add(vr.videoId);
-            ids.push(vr.videoId);
-            if (ids.length >= limit) break;
+            pool.push(vr.videoId);
+            if (pool.length >= maxPool) break;
           }
         }
-        if (ids.length >= limit) break;
+        if (pool.length >= maxPool) break;
       }
     } catch {
       // Fallback below if YouTube changes ytInitialData wrapper
     }
   }
 
-  if (ids.length === 0) {
+  if (pool.length === 0) {
     const videoIdMatches = [
       ...searchHtml.matchAll(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"/g),
     ];
@@ -166,13 +189,13 @@ function extractOrganicSearchVideoIds(searchHtml, limit = 15, excludeSet = new S
       }
       if (!seen.has(m[1]) && !excludeSet.has(m[1])) {
         seen.add(m[1]);
-        ids.push(m[1]);
-        if (ids.length >= limit) break;
+        pool.push(m[1]);
+        if (pool.length >= maxPool) break;
       }
     }
   }
 
-  return ids;
+  return stratifiedSampleIds(pool, limit);
 }
 
 async function extractTranscriptsInTab(tabId, candidates) {
@@ -304,37 +327,46 @@ async function handleSingleVideoExtract(videoId, preferredTabId) {
 async function handleSearchAndScrape(query, excludeIds = [], limit = 12) {
   const excludeSet = new Set(Array.isArray(excludeIds) ? excludeIds : []);
   const encodedQuery = encodeURIComponent(query);
-  const searchPasses = [`https://www.youtube.com/results?search_query=${encodedQuery}`];
+  // Always combine default Videos-only results with a deeper discovery pass
+  // so stratified sampling mixes YouTube top picks with buried/classic gems.
+  const searchPasses = [
+    `https://www.youtube.com/results?search_query=${encodedQuery}&sp=EgIQAQ%253D%253D`,
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(query + " explained tutorial")}&sp=EgIQAQ%253D%253D`,
+  ];
   if (excludeSet.size > 0) {
-    // Additional discovery passes on iterative searches to surface deeper unseen videos.
     searchPasses.push(
       `https://www.youtube.com/results?search_query=${encodedQuery}&sp=EgIYAw%253D%253D`,
       `https://www.youtube.com/results?search_query=${encodedQuery}&sp=CAM%253D`
     );
   }
 
-  const collectedIds = [];
   let sawConsentBlock = false;
+  const pooledIds = [];
+  const poolSeen = new Set(excludeSet);
 
-  for (const searchUrl of searchPasses) {
-    const searchRes = await fetch(searchUrl);
-    const searchHtml = await searchRes.text();
+  const htmlPages = await Promise.all(
+    searchPasses.map((url) =>
+      fetch(url)
+        .then((r) => r.text())
+        .catch(() => "")
+    )
+  );
+
+  for (const searchHtml of htmlPages) {
+    if (!searchHtml) continue;
     if (searchHtml.includes("consent.youtube.com")) {
       sawConsentBlock = true;
     }
-    const foundIds = extractOrganicSearchVideoIds(
-      searchHtml,
-      limit - collectedIds.length,
-      excludeSet
-    );
+    const foundIds = extractOrganicSearchVideoIds(searchHtml, 30, poolSeen);
     for (const id of foundIds) {
-      if (!excludeSet.has(id)) {
-        excludeSet.add(id);
-        collectedIds.push(id);
+      if (!poolSeen.has(id)) {
+        poolSeen.add(id);
+        pooledIds.push(id);
       }
     }
-    if (collectedIds.length >= limit) break;
   }
+
+  const collectedIds = stratifiedSampleIds(pooledIds, limit);
 
   if (collectedIds.length === 0) {
     if (sawConsentBlock) {
