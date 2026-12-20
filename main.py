@@ -87,7 +87,7 @@ BOUNDS = {
 
 CHUNK_SIZE_CHARS = 1000
 CHUNK_OVERLAP_CHARS = 200
-MAX_CHUNKS_PER_VIDEO = 60
+MAX_CHUNKS_PER_VIDEO = int(os.environ.get("MAX_CHUNKS_PER_VIDEO", "25"))
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
 
 
@@ -699,14 +699,16 @@ def _index_video_chunks_sync(
     segments: Optional[List[Dict[str, Any]]] = None,
 ) -> int:
     """Build timestamped chunks, score density/quality, embed, and store in video_chunks."""
-    chunks = build_timestamped_chunks(transcript, segments=segments)
+    chunks = build_timestamped_chunks(
+        transcript, segments=segments, max_chunks=MAX_CHUNKS_PER_VIDEO
+    )
     if not chunks:
         return 0
 
     texts = [c["chunk_text"] for c in chunks]
     embs = embedder.encode(
         texts,
-        batch_size=64,
+        batch_size=16,
         normalize_embeddings=True,
         convert_to_numpy=True,
     )
@@ -774,11 +776,14 @@ async def _evaluate_uncached_candidate(
             "cache_hit": False,
         }
         await asyncio.to_thread(cache_db.upsert_analyzed_video, record)
-        await asyncio.to_thread(
-            _index_video_chunks_sync,
-            vid,
-            transcript,
-            enriched.get("segments"),
+        # Index timestamped chunks in background so the scored card streams immediately.
+        asyncio.create_task(
+            asyncio.to_thread(
+                _index_video_chunks_sync,
+                vid,
+                transcript,
+                enriched.get("segments"),
+            )
         )
         return {"status": "ok", "video_id": vid, "video": record}
 
@@ -921,8 +926,9 @@ async def search_evaluate_stream(request: SearchEvaluateRequest):
                 cache_hits += 1
                 yield _format_sse("video", video_payload)
 
-            # 2. Fetch transcripts and score uncached candidates in bounded waves.
-            semaphore = asyncio.Semaphore(4)
+            # 2. Fetch transcripts and score uncached candidates (bounded for low-RAM CPUs).
+            concurrency = max(1, int(os.environ.get("EVAL_CONCURRENCY", "1")))
+            semaphore = asyncio.Semaphore(concurrency)
             idx = 0
             while len(emitted_videos) < request.max_results and idx < len(uncached_candidates):
                 needed = request.max_results - len(emitted_videos)
