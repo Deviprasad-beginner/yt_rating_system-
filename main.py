@@ -361,11 +361,17 @@ def _score_texts_sync(texts: List[str], query: Optional[str] = None) -> List[Dic
             blended_cos = 0.5 * float(np.max(vid_sims)) + 0.5 * float(np.mean(vid_sims))
             rel_score = round(float(np.clip(blended_cos * 10.0, 0.0, 10.0)), 2)
 
+        ordered_density = [
+            _calibrate_score("content_density_score", float(v))
+            for v in raw_preds["content_density_score"][start_idx:end_idx]
+        ]
+
         aggregated.append(
             {
                 "scores": scores,
                 "chunks_evaluated": n_chunks,
                 "relevance_score": rel_score,
+                "chunk_densities": ordered_density,
             }
         )
 
@@ -762,11 +768,33 @@ async def _evaluate_uncached_candidate(
         relevance_score = float(item["relevance_score"])
         combined_score = _compute_combined_score(quality_score, relevance_score)
 
+        duration_sec = int(enriched.get("duration_sec") or 0)
+        chunk_densities = item.get("chunk_densities") or []
+        density_meta: Dict[str, Any] = {}
+        if chunk_densities:
+            n_cd = len(chunk_densities)
+            pts = [
+                {
+                    "start_sec": int(duration_sec * (idx / max(1, n_cd))) if duration_sec > 0 else 0,
+                    "density_score": round(float(d), 1),
+                }
+                for idx, d in enumerate(chunk_densities)
+            ]
+            peak = max(pts, key=lambda p: p["density_score"])
+            high_count = sum(1 for p in pts if p["density_score"] >= 6.0)
+            step = max(1, len(pts) // 24)
+            density_meta = {
+                "density_profile": pts[::step][:24],
+                "peak_sec": peak["start_sec"],
+                "peak_score": peak["density_score"],
+                "signal_pct": round(100.0 * high_count / len(pts)),
+            }
+
         record = {
             "video_id": vid,
             "title": enriched["title"],
             "channel_name": enriched["channel_name"],
-            "duration_sec": int(enriched.get("duration_sec") or 0),
+            "duration_sec": duration_sec,
             "thumbnail_url": enriched.get("thumbnail_url") or build_thumbnail_url(vid),
             "quality_score": quality_score,
             "relevance_score": relevance_score,
@@ -774,6 +802,7 @@ async def _evaluate_uncached_candidate(
             "scores": scores,
             "chunks_evaluated": int(item["chunks_evaluated"]),
             "cache_hit": False,
+            **density_meta,
         }
         await asyncio.to_thread(cache_db.upsert_analyzed_video, record)
         # Index timestamped chunks in background so the scored card streams immediately.
@@ -893,6 +922,10 @@ async def search_evaluate_stream(request: SearchEvaluateRequest):
             newly_scored = 0
 
             # 1. Stream cached hits immediately without re-scoring.
+            cached_density_map = await asyncio.to_thread(
+                cache_db.get_density_summaries_for_videos,
+                [c["video_id"] for c in cached_candidates],
+            )
             for cand in cached_candidates:
                 if len(emitted_videos) >= request.max_results:
                     break
@@ -907,6 +940,7 @@ async def search_evaluate_stream(request: SearchEvaluateRequest):
                 if _is_off_topic_result(cached["title"], cached["channel_name"], query, relevance_score):
                     attempted_ids.append(vid)
                     continue
+                density_meta = cached_density_map.get(vid) or {}
                 video_payload = {
                     "video_id": vid,
                     "title": cached["title"],
@@ -920,6 +954,7 @@ async def search_evaluate_stream(request: SearchEvaluateRequest):
                     "chunks_evaluated": cached["chunks_evaluated"],
                     "cache_hit": True,
                     "iteration": iteration,
+                    **density_meta,
                 }
                 emitted_videos.append(video_payload)
                 attempted_ids.append(vid)
@@ -1038,7 +1073,10 @@ async def rag_status_endpoint():
 @app.get("/api/videos/analyzed")
 async def list_analyzed_videos_endpoint(q: str = "", limit: int = 40):
     videos = await asyncio.to_thread(cache_db.list_analyzed_videos, q, limit)
-    return {"videos": videos}
+    vids = [v["video_id"] for v in videos]
+    density_map = await asyncio.to_thread(cache_db.get_density_summaries_for_videos, vids)
+    enriched = [{**v, **(density_map.get(v["video_id"]) or {})} for v in videos]
+    return {"videos": enriched}
 
 
 @app.get("/api/folders")

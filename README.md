@@ -3,15 +3,18 @@
 # Transcript Rating Engine
 ### Quality-First Video Search Engine & Semantic Intelligence Pipeline
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-000000.svg)](https://yt-rating-system.vercel.app)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![LightGBM](https://img.shields.io/badge/LightGBM-4.0%2B-brightgreen.svg)](https://lightgbm.readthedocs.io/)
-[![SentenceTransformers](https://img.shields.io/badge/Transformers-all--MiniLM--L6--v2-orange.svg)](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+[![ONNX Runtime](https://img.shields.io/badge/ONNX-fastembed%20MiniLM--L6--v2-orange.svg)](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+[![Neon](https://img.shields.io/badge/Neon-Postgres%20%7C%20Storage%20%7C%20Realtime-00E599.svg)](https://neon.tech/)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-red.svg)](https://developer.chrome.com/docs/extensions/mv3/)
 
 <p align="center">
-  <b>Rethinking video discovery: Replacing clickbait-optimized engagement metrics with automated semantic evaluation of spoken transcripts.</b>
+  <b>Rethinking video discovery: Replacing clickbait-optimized engagement metrics with automated semantic evaluation of spoken transcripts.</b><br />
+  <a href="https://yt-rating-system.vercel.app"><b>Try the Live App &rarr;</b></a>
 </p>
 
 </div>
@@ -201,28 +204,31 @@ Access the search interface at `http://localhost:5173`.
 
 ---
 
-## ☁️ Cloud Deployment (Free Stack)
+## ☁️ Cloud Deployment (Free Stack — No Credit Card)
 
-### 1. Backend (`Dockerfile` → Hugging Face Spaces or Railway)
-* Deploy the repo root using the included [`Dockerfile`](./Dockerfile) (pre-caches `all-MiniLM-L6-v2` on port `7860` / `$PORT`).
-* Set environment variables in your host's secrets:
-  * `DATABASE_URL` — PostgreSQL connection string from [Neon](https://neon.tech) or [Supabase](https://supabase.com) (keeps cached scores and Notebooks persistent).
+### 1. Backend (`Dockerfile` + `render.yaml` → Render Free)
+* Deploy the repo root on [Render](https://render.com) using the included [`render.yaml`](./render.yaml) blueprint (`env: docker`, `plan: free`, 512 MB RAM).
+* Uses lightweight **ONNX Runtime (`fastembed`)** for `all-MiniLM-L6-v2` instead of PyTorch, verified at exact parity (`cosine similarity = 1.0`, `max_diff = 0.0000` across all 4 LightGBM models).
+* Set environment variables in Render:
+  * `DATABASE_URL` & `DATABASE_URL_UNPOOLED` — [Neon](https://neon.tech) Postgres (pooled for queries, direct for schema init).
+  * `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` — Neon Object Storage (`uploads` bucket for Markdown notebook exports).
+  * `NEON_REALTIME_URL`, `NEON_REALTIME_SECRET` — Neon Realtime config.
   * `GEMINI_API_KEY` (and/or `GROQ_API_KEY` / `OPENAI_API_KEY`) — enables fast streaming Notebook Q&A out of the box (users can also supply their own BYOK key in the UI).
 
 ### 2. Frontend (`webapp/` → Vercel)
-* Import the repo in [Vercel](https://vercel.com), set **Root Directory** to `webapp`, and add `VITE_API_URL=https://your-backend-url`.
-* Once deployed, add your `https://<your-app>.vercel.app` domain to:
-  1. **Firebase Console → Authentication → Settings → Authorized domains**
-  2. `content_scripts.matches` in `extension_extractor/manifest.json` (and re-zip `webapp/public/nocturne-extension.zip`).
+* Deployed at **[https://yt-rating-system.vercel.app](https://yt-rating-system.vercel.app)** with **Root Directory** set to `webapp` and `VITE_API_URL` pointing to the Render backend.
+* `extension_extractor/manifest.json` allows `https://yt-rating-system.vercel.app/*` and `https://*.vercel.app/*`.
 
 ---
 
 ## 🔮 Roadmap
 
-- [x] Dense semantic embedding extraction using `all-MiniLM-L6-v2`
+- [x] Dense semantic embedding extraction (`all-MiniLM-L6-v2`) via lightweight ONNX Runtime (`fastembed`) with `max_diff = 0.0000` parity vs. PyTorch
 - [x] Multi-target LightGBM regressors with empirical calibration
-- [x] Edge-assisted YouTube transcript retrieval via Manifest V3 extension
+- [x] Edge-assisted YouTube transcript retrieval via Manifest V3 extension + ad/Shorts filtering
 - [x] Matte soil React workspace with two-color percentage circle ratings & Mood Filters
+- [x] Per-chunk **Density Heatmap Sparkbar**, **`XX% High-Signal`** badge, and clickable **`Peak @ MM:SS →`** jump
+- [x] Neon Postgres, Object Storage (notebook exports), and Realtime status integration
 - [x] NotebookLM-style RAG workspace with timestamped citations & BYOK SSE streaming (`Gemini`, `Groq`, `OpenAI`, `Ollama`)
 - [ ] Sliding-window chunk aggregation for multi-hour video streams
 - [ ] Cross-encoder re-ranking layer for hybrid semantic search

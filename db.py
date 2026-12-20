@@ -682,6 +682,65 @@ class CacheDatabase:
             )
             conn.commit()
 
+    def get_density_summaries_for_videos(self, video_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """Return lightweight per-chunk density sparkbar data, peak timestamp, and high-signal %."""
+        if not video_ids:
+            return {}
+        unique_ids = list(dict.fromkeys(video_ids))
+        if self.backend == "postgres":
+            with self._pg_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT video_id, chunk_index, start_sec, density_score
+                        FROM video_chunks
+                        WHERE video_id = ANY(%s)
+                        ORDER BY video_id, chunk_index
+                        """,
+                        (unique_ids,),
+                    )
+                    rows = cur.fetchall()
+        else:
+            placeholders = ",".join("?" for _ in unique_ids)
+            with self._sqlite_conn() as conn:
+                raw_rows = conn.execute(
+                    f"""
+                    SELECT video_id, chunk_index, start_sec, density_score
+                    FROM video_chunks
+                    WHERE video_id IN ({placeholders})
+                    ORDER BY video_id, chunk_index
+                    """,
+                    unique_ids,
+                ).fetchall()
+                rows = [dict(r) for r in raw_rows]
+
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for r in rows:
+            grouped.setdefault(r["video_id"], []).append(
+                {
+                    "start_sec": int(r.get("start_sec") or 0),
+                    "density_score": round(float(r.get("density_score") or 5.0), 1),
+                }
+            )
+
+        summaries: Dict[str, Dict[str, Any]] = {}
+        for vid, pts in grouped.items():
+            if not pts:
+                continue
+            peak = max(pts, key=lambda p: p["density_score"])
+            high_count = sum(1 for p in pts if p["density_score"] >= 6.0)
+            signal_pct = round(100.0 * high_count / len(pts))
+            # Downsample sparkbar to at most 24 clean bars
+            step = max(1, len(pts) // 24)
+            bars = pts[::step][:24]
+            summaries[vid] = {
+                "density_profile": bars,
+                "peak_sec": peak["start_sec"],
+                "peak_score": peak["density_score"],
+                "signal_pct": signal_pct,
+            }
+        return summaries
+
     def get_chunks_for_videos(
         self, video_ids: List[str], include_embeddings: bool = True
     ) -> List[Dict[str, Any]]:

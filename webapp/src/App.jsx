@@ -849,6 +849,61 @@ function App() {
                       </div>
                     </div>
 
+                    {Array.isArray(video.density_profile) &&
+                      video.density_profile.length > 0 && (
+                        <div className="density-strip">
+                          <div className="density-strip-header">
+                            <span className="density-signal-label">
+                              {video.signal_pct ?? 0}% High-Signal
+                            </span>
+                            {video.peak_sec > 0 && (
+                              <span
+                                role="button"
+                                tabIndex={0}
+                                className="peak-jump-link"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  window.open(
+                                    `https://www.youtube.com/watch?v=${videoId}&t=${video.peak_sec}s`,
+                                    "_blank",
+                                    "noopener,noreferrer"
+                                  );
+                                }}
+                                title="Open YouTube at the highest-density moment"
+                              >
+                                Peak @ {formatDuration(video.peak_sec)} &rarr;
+                              </span>
+                            )}
+                          </div>
+                          <div className="density-bars" aria-label="Transcript density timeline">
+                            {video.density_profile.map((pt, bi) => {
+                              const pctH = Math.max(20, Math.min(100, Math.round(pt.density_score * 10)));
+                              return (
+                                <span
+                                  key={`${videoId}-bar-${bi}`}
+                                  className="density-bar"
+                                  style={{
+                                    height: `${pctH}%`,
+                                    background: getScoreColor(pt.density_score),
+                                  }}
+                                  title={`${formatDuration(pt.start_sec) || "0:00"} — Density ${pt.density_score}/10`}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    window.open(
+                                      `https://www.youtube.com/watch?v=${videoId}&t=${pt.start_sec}s`,
+                                      "_blank",
+                                      "noopener,noreferrer"
+                                    );
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                     <button
                       type="button"
                       className={`card-select-btn ${isSelected ? "selected" : ""}`}
