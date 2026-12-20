@@ -20,3 +20,4 @@ dist-ssr/
 *.log
 .DS_Store
 Thumbs.db
+.neon

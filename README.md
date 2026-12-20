@@ -201,11 +201,28 @@ Access the search interface at `http://localhost:5173`.
 
 ---
 
+## ☁️ Cloud Deployment (Free Stack)
+
+### 1. Backend (`Dockerfile` → Hugging Face Spaces or Railway)
+* Deploy the repo root using the included [`Dockerfile`](./Dockerfile) (pre-caches `all-MiniLM-L6-v2` on port `7860` / `$PORT`).
+* Set environment variables in your host's secrets:
+  * `DATABASE_URL` — PostgreSQL connection string from [Neon](https://neon.tech) or [Supabase](https://supabase.com) (keeps cached scores and Notebooks persistent).
+  * `GEMINI_API_KEY` (and/or `GROQ_API_KEY` / `OPENAI_API_KEY`) — enables fast streaming Notebook Q&A out of the box (users can also supply their own BYOK key in the UI).
+
+### 2. Frontend (`webapp/` → Vercel)
+* Import the repo in [Vercel](https://vercel.com), set **Root Directory** to `webapp`, and add `VITE_API_URL=https://your-backend-url`.
+* Once deployed, add your `https://<your-app>.vercel.app` domain to:
+  1. **Firebase Console → Authentication → Settings → Authorized domains**
+  2. `content_scripts.matches` in `extension_extractor/manifest.json` (and re-zip `webapp/public/nocturne-extension.zip`).
+
+---
+
 ## 🔮 Roadmap
 
 - [x] Dense semantic embedding extraction using `all-MiniLM-L6-v2`
 - [x] Multi-target LightGBM regressors with empirical calibration
 - [x] Edge-assisted YouTube transcript retrieval via Manifest V3 extension
-- [x] Real-time glassmorphic React frontend
+- [x] Matte soil React workspace with two-color percentage circle ratings & Mood Filters
+- [x] NotebookLM-style RAG workspace with timestamped citations & BYOK SSE streaming (`Gemini`, `Groq`, `OpenAI`, `Ollama`)
 - [ ] Sliding-window chunk aggregation for multi-hour video streams
 - [ ] Cross-encoder re-ranking layer for hybrid semantic search

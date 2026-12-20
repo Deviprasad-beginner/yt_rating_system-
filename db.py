@@ -59,6 +59,7 @@ class CacheDatabase:
     ) -> None:
         raw_url = (database_url if database_url is not None else os.environ.get("DATABASE_URL", "")).strip()
         self.database_url = raw_url
+        self.direct_database_url = os.environ.get("DATABASE_URL_UNPOOLED", "").strip() or raw_url
         self.sqlite_path = Path(sqlite_path)
         self.backend = "postgres" if raw_url.startswith(("postgres://", "postgresql://")) else "sqlite"
 
@@ -68,8 +69,9 @@ class CacheDatabase:
                 "Install it with: pip install 'psycopg[binary]'"
             )
 
-    def _pg_conn(self):
-        return psycopg.connect(self.database_url, row_factory=dict_row)
+    def _pg_conn(self, direct: bool = False):
+        url = self.direct_database_url if direct else self.database_url
+        return psycopg.connect(url, row_factory=dict_row)
 
     @contextmanager
     def _sqlite_conn(self):
@@ -82,7 +84,7 @@ class CacheDatabase:
 
     def init_tables(self) -> None:
         if self.backend == "postgres":
-            with self._pg_conn() as conn:
+            with self._pg_conn(direct=True) as conn:
                 with conn.cursor() as cur:
                     cur.execute(
                         """

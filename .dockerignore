@@ -1,0 +1,22 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+webapp/
+node_modules/
+golden datasets/
+data/
+processes_stepbystep/
+ytvdoan/
+*.csv
+*.parquet
+*.npy
+*.log
+*.db
+*.db-journal
+.env
+.env.*
+.auth_secret
+.git/
+*.zip
+*.code-workspace

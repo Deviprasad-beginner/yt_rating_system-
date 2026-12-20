@@ -16,6 +16,15 @@ export async function fetchRagStatus() {
   return apiJson("/api/rag/status");
 }
 
+export async function exportFolder(folderId, userId) {
+  return apiJson(
+    `/api/folders/${encodeURIComponent(folderId)}/export?user_id=${encodeURIComponent(
+      userId || "anonymous"
+    )}`,
+    { method: "POST" }
+  );
+}
+
 export async function fetchAnalyzedVideos(search = "", limit = 40) {
   const data = await apiJson(
     `/api/videos/analyzed?q=${encodeURIComponent(search)}&limit=${limit}`

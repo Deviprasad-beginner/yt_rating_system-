@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Youtube Search Engine Bridge (Nocturne)",
+  "name": "YT Rating System Bridge",
   "version": "1.4",
-  "description": "Background worker that securely extracts YouTube transcripts for the Nocturne Web App without triggering IP bans.",
+  "description": "Extracts YouTube transcripts in your browser for the YT Rating System web app without triggering server IP rate limits.",
   "permissions": [
     "activeTab",
     "scripting",

@@ -53,6 +53,44 @@ function formatDuration(seconds) {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(rem)}` : `${mins}:${pad(rem)}`;
 }
 
+const MOOD_FILTERS = [
+  {
+    id: "all",
+    label: "All Moods",
+    scoreFn: (v, sortMode) => getCombinedScore(v, sortMode),
+  },
+  {
+    id: "deep_study",
+    label: "Deep Study",
+    scoreFn: (v) =>
+      0.55 * (v.scores?.conceptual_depth_score ?? 0) +
+      0.45 * (v.scores?.domain_authenticity_score ?? 0),
+  },
+  {
+    id: "quick_practical",
+    label: "Quick & Practical",
+    scoreFn: (v) =>
+      0.55 * (v.scores?.practical_actionability_score ?? 0) +
+      0.45 * (v.scores?.content_density_score ?? 0) +
+      (v.duration_sec > 0 && v.duration_sec <= 2100 ? 0.6 : 0),
+  },
+  {
+    id: "high_signal",
+    label: "High Signal",
+    scoreFn: (v) =>
+      0.65 * (v.scores?.content_density_score ?? 0) +
+      0.35 * (v.scores?.conceptual_depth_score ?? 0),
+  },
+  {
+    id: "light_explore",
+    label: "Light Explore",
+    scoreFn: (v) =>
+      0.6 * (v.scores?.practical_actionability_score ?? 0) +
+      0.4 * (v.scores?.domain_authenticity_score ?? 0) +
+      (v.duration_sec > 0 && v.duration_sec <= 1500 ? 1.2 : 0),
+  },
+];
+
 function getScoreColor(score) {
   if (score >= 8.0) return "var(--score-excellent)";
   if (score >= 5.0) return "var(--score-good)";
@@ -194,6 +232,7 @@ function App() {
   const [results, setResults] = useState([]);
   const [curatedPicks, setCuratedPicks] = useState([]);
   const [sortMode, setSortMode] = useState("balanced");
+  const [moodFilter, setMoodFilter] = useState("all");
   const [isSearching, setIsSearching] = useState(false);
 
   const [sessionId, setSessionId] = useState(null);
@@ -475,10 +514,13 @@ function App() {
   };
 
   const sortedResults = useMemo(() => {
+    const activeMood =
+      MOOD_FILTERS.find((m) => m.id === moodFilter) || MOOD_FILTERS[0];
     return [...results].sort(
-      (a, b) => getCombinedScore(b, sortMode) - getCombinedScore(a, sortMode)
+      (a, b) =>
+        activeMood.scoreFn(b, sortMode) - activeMood.scoreFn(a, sortMode)
     );
-  }, [results, sortMode]);
+  }, [results, sortMode, moodFilter]);
 
   if (isCheckingAuth) {
     return (
@@ -591,31 +633,52 @@ function App() {
         </form>
 
         {(results.length > 0 || sessionSummary) && (
-          <div className="sort-bar">
-            <span>Sort by:</span>
-            <button
-              type="button"
-              className={`sort-pill ${sortMode === "balanced" ? "active" : ""}`}
-              onClick={() => setSortMode("balanced")}
-            >
-              Balanced (Quality + Relevance)
-            </button>
-            <button
-              type="button"
-              className={`sort-pill ${sortMode === "quality" ? "active" : ""}`}
-              onClick={() => setSortMode("quality")}
-            >
-              Pure Transcript Quality
-            </button>
-            {iteration > 0 && (
-              <span className="session-pill">
-                Iter #{iteration} &middot; {results.length} videos
-                {sessionSummary
-                  ? ` (${sessionSummary.cache_hits} cached, ${sessionSummary.newly_scored} fresh)`
-                  : ""}
-              </span>
-            )}
-          </div>
+          <>
+            <div className="sort-bar">
+              <span>Sort:</span>
+              <button
+                type="button"
+                className={`sort-pill ${sortMode === "balanced" ? "active" : ""}`}
+                onClick={() => {
+                  setSortMode("balanced");
+                  setMoodFilter("all");
+                }}
+              >
+                Balanced (Quality + Relevance)
+              </button>
+              <button
+                type="button"
+                className={`sort-pill ${sortMode === "quality" ? "active" : ""}`}
+                onClick={() => {
+                  setSortMode("quality");
+                  setMoodFilter("all");
+                }}
+              >
+                Pure Transcript Quality
+              </button>
+              {iteration > 0 && (
+                <span className="session-pill">
+                  Iter #{iteration} &middot; {results.length} videos
+                  {sessionSummary
+                    ? ` (${sessionSummary.cache_hits} cached, ${sessionSummary.newly_scored} fresh)`
+                    : ""}
+                </span>
+              )}
+            </div>
+            <div className="mood-bar">
+              <span>Mood:</span>
+              {MOOD_FILTERS.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`mood-pill ${moodFilter === m.id ? "active" : ""}`}
+                  onClick={() => setMoodFilter(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </>
         )}
       </section>
 

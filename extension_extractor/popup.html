@@ -2,31 +2,56 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="stylesheet" href="popup.css" />
+  <title>YT Rating System</title>
 </head>
 <body>
   <div class="card">
-    <h2>Youtube rating system </h2>
-    <button id="scoreBtn">Analyze Video</button>
-    
+    <div class="header">
+      <div class="brand">
+        <span class="brand-mark">YT</span>
+        <h2>YT Rating System</h2>
+      </div>
+      <button id="settingsBtn" type="button" class="icon-btn" title="Configure API URL">API</button>
+    </div>
+
+    <div id="settingsPanel" class="settings-panel" hidden>
+      <label for="apiUrlInput">Backend API URL</label>
+      <input id="apiUrlInput" type="url" placeholder="http://localhost:8000" />
+      <button id="saveApiBtn" type="button" class="secondary-btn">Save URL</button>
+    </div>
+
+    <button id="scoreBtn" type="button" class="primary-btn">Analyze Current Video</button>
+
     <div id="status" class="status-msg"></div>
 
-    <div id="results" class="results-container" style="display: none;">
-      <div class="metric">
-        <span class="label">Domain Authenticity</span>
-        <span id="authenticityVal" class="value">-</span>
+    <div id="results" class="results-container" hidden>
+      <div class="overall-row">
+        <div id="scoreCircle" class="score-circle"></div>
+        <div class="overall-meta">
+          <span class="overall-label">Transcript Quality</span>
+          <span id="overallPct" class="overall-pct">—</span>
+        </div>
       </div>
-      <div class="metric">
-        <span class="label">Conceptual Depth</span>
-        <span id="depthVal" class="value">-</span>
-      </div>
-      <div class="metric">
-        <span class="label">Practical Actionability</span>
-        <span id="actionabilityVal" class="value">-</span>
-      </div>
-      <div class="metric">
-        <span class="label">Content Density</span>
-        <span id="densityVal" class="value">-</span>
+
+      <div class="metrics-grid">
+        <div class="metric">
+          <span class="label">Authenticity</span>
+          <span id="authenticityVal" class="value">-</span>
+        </div>
+        <div class="metric">
+          <span class="label">Depth</span>
+          <span id="depthVal" class="value">-</span>
+        </div>
+        <div class="metric">
+          <span class="label">Actionability</span>
+          <span id="actionabilityVal" class="value">-</span>
+        </div>
+        <div class="metric">
+          <span class="label">Density</span>
+          <span id="densityVal" class="value">-</span>
+        </div>
       </div>
     </div>
   </div>

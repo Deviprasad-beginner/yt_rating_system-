@@ -20,9 +20,24 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sentence_transformers import SentenceTransformer
+
+try:
+    from fastembed import TextEmbedding as _FastEmbedTextEmbedding
+except ImportError:
+    _FastEmbedTextEmbedding = None
+
+try:
+    from sentence_transformers import SentenceTransformer as _SentenceTransformer
+except ImportError:
+    _SentenceTransformer = None
 
 from db import CacheDatabase
+from storage import (
+    get_presigned_url,
+    get_storage_status,
+    is_storage_configured,
+    upload_object,
+)
 from rag_engine import (
     ACTION_PROMPTS,
     build_timestamped_chunks,
@@ -110,8 +125,36 @@ _init_db()
 cache_db = CacheDatabase(sqlite_path=DB_PATH)
 cache_db.init_tables()
 
+class _OnnxEmbedderAdapter:
+    """Thin adapter giving fastembed ONNX the same .encode(...) signature as SentenceTransformer."""
+
+    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> None:
+        self._model = _FastEmbedTextEmbedding(model_name=model_name)
+
+    def encode(
+        self,
+        sentences: List[str],
+        batch_size: int = 64,
+        normalize_embeddings: bool = True,
+        convert_to_numpy: bool = True,
+    ) -> np.ndarray:
+        embs = np.vstack(list(self._model.embed(sentences, batch_size=batch_size))).astype(np.float32)
+        if normalize_embeddings:
+            norms = np.linalg.norm(embs, axis=1, keepdims=True)
+            norms = np.where(norms == 0, 1.0, norms)
+            embs = embs / norms
+        return embs
+
+
 print("[+] Loading embedder and calibrated LightGBM models...")
-embedder = SentenceTransformer("all-MiniLM-L6-v2")
+if _FastEmbedTextEmbedding is not None:
+    embedder = _OnnxEmbedderAdapter("sentence-transformers/all-MiniLM-L6-v2")
+    print("[+] Using lightweight ONNX embedder (fastembed)")
+elif _SentenceTransformer is not None:
+    embedder = _SentenceTransformer("all-MiniLM-L6-v2")
+    print("[+] Using PyTorch embedder (sentence-transformers)")
+else:
+    raise RuntimeError("Install either 'fastembed' (recommended) or 'sentence-transformers'.")
 trained_models = {
     target: joblib.load(MODELS_DIR / f"dense_lgbm_{target}.pkl")
     for target in TARGET_COLS
@@ -1255,10 +1298,72 @@ async def chat_with_folder_stream(folder_id: str, request: FolderChatRequest):
     )
 
 
+@app.get("/api/storage/status")
+async def storage_status_endpoint():
+    return get_storage_status()
+
+
+@app.get("/api/realtime/status")
+async def realtime_status_endpoint():
+    rt_url = os.environ.get("NEON_REALTIME_URL", "").strip()
+    has_secret = bool(os.environ.get("NEON_REALTIME_SECRET", "").strip())
+    return {
+        "configured": bool(rt_url and has_secret),
+        "url": rt_url or None,
+    }
+
+
+@app.post("/api/folders/{folder_id}/export")
+async def export_folder_to_storage(folder_id: str, user_id: str = "anonymous"):
+    if not is_storage_configured():
+        raise HTTPException(status_code=503, detail="Neon Object Storage is not configured.")
+    uid = user_id.strip() or "anonymous"
+    folder = await asyncio.to_thread(cache_db.get_folder, folder_id, uid)
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found.")
+    messages = await asyncio.to_thread(cache_db.get_rag_messages, folder_id)
+
+    lines = [
+        f"# {folder['name']}",
+        "",
+        f"Exported from YT Rating System ({len(folder['videos'])} videos, {len(messages)} messages).",
+        "",
+        "## Videos",
+    ]
+    for v in folder["videos"]:
+        lines.append(
+            f"- [{v['title']}](https://www.youtube.com/watch?v={v['video_id']}) — "
+            f"{v.get('channel_name', '')} (Quality: {v.get('quality_score', 0)}/10)"
+        )
+    if messages:
+        lines.extend(["", "## Chat History", ""])
+        for m in messages:
+            role_label = "You" if m["role"] == "user" else "Assistant"
+            lines.append(f"### {role_label}")
+            lines.append(m["content"])
+            lines.append("")
+
+    content = "\n".join(lines).encode("utf-8")
+    key = f"exports/{folder_id}/notebook-{int(time.time())}.md"
+    meta = await asyncio.to_thread(
+        upload_object,
+        key,
+        content,
+        "text/markdown; charset=utf-8",
+    )
+    url = await asyncio.to_thread(get_presigned_url, key, 3600)
+    return {**meta, "url": url}
+
+
 @app.get("/health")
 async def health_check():
     return {
         "status": "healthy",
         "models_loaded": len(trained_models),
         "db_backend": cache_db.backend,
+        "storage_configured": is_storage_configured(),
+        "realtime_configured": bool(
+            os.environ.get("NEON_REALTIME_URL", "").strip()
+            and os.environ.get("NEON_REALTIME_SECRET", "").strip()
+        ),
     }
